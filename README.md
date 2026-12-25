@@ -379,7 +379,7 @@ resolved location.
 
 ```bash
 suno config show                        # effective merged config
-suno config set default_model v5.5      # persist a value (v5.5 is already the default)
+suno config set default_model auto      # use the live account default; pin v6.1 if needed
 suno config check                       # validate the file
 ```
 

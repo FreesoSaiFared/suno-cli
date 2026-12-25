@@ -23,22 +23,77 @@ async fn client() -> Result<SunoClient, CliError> {
     SunoClient::new_with_refresh(auth).await
 }
 
-/// Flag > config (`default_model`, itself env-overridable) > compiled default.
+/// Explicit flags and config pins take precedence; auto uses the account's
+/// actual default. Resolve config offline before any credit-bearing operation.
 fn resolve_model(
     flag: Option<ModelVersion>,
     cfg: &config::AppConfig,
-) -> Result<ModelVersion, CliError> {
-    match flag {
-        Some(m) => Ok(m),
-        None => {
-            <ModelVersion as clap::ValueEnum>::from_str(&cfg.default_model, true).map_err(|_| {
-                CliError::Config(format!(
-                    "config default_model '{}' is not a valid --model value — \
-                     fix it with `suno config set default_model v5.5`",
-                    cfg.default_model
-                ))
-            })
-        }
+) -> Result<Option<ModelVersion>, CliError> {
+    if flag.is_some() {
+        return Ok(flag);
+    }
+    if cfg.default_model.eq_ignore_ascii_case("auto") {
+        return Ok(None);
+    }
+    <ModelVersion as clap::ValueEnum>::from_str(&cfg.default_model, true)
+        .map(Some)
+        .map_err(|_| {
+            CliError::Config(format!(
+                "invalid default_model '{}'; use auto or a supported --model",
+                cfg.default_model
+            ))
+        })
+}
+
+fn select_live_model(
+    models: Vec<api::types::Model>,
+    requested: Option<ModelVersion>,
+) -> Result<api::types::Model, CliError> {
+    let desired = requested.as_ref().map(ModelVersion::to_api_key);
+    models
+        .into_iter()
+        .find(|m| {
+            m.can_use
+                && match desired {
+                    Some(key) => m.external_key == key,
+                    None => m.is_default_model,
+                }
+        })
+        .ok_or_else(|| {
+            CliError::InvalidInput(format!(
+                "requested model {} not available in live account catalogue; run suno models",
+                desired.unwrap_or("auto (account default)")
+            ))
+        })
+}
+
+async fn live_model(
+    c: &SunoClient,
+    requested: Option<ModelVersion>,
+) -> Result<api::types::Model, CliError> {
+    select_live_model(c.billing_info().await?.models, requested)
+}
+
+#[cfg(test)]
+mod live_model_tests {
+    use super::*;
+    fn models() -> Vec<api::types::Model> {
+        serde_json::from_str(r#"[{"name":"v6.1","external_key":"chirp-junco","can_use":true,"is_default_model":true},{"name":"v6.1-wild","external_key":"chirp-junco-wild","can_use":true},{"name":"v5.5","external_key":"chirp-fenix","can_use":false}]"#).unwrap()
+    }
+    #[test]
+    fn auto_and_explicit_use_live_catalogue() {
+        assert_eq!(
+            select_live_model(models(), None).unwrap().external_key,
+            "chirp-junco"
+        );
+        assert_eq!(
+            select_live_model(models(), Some(ModelVersion::V61Wild))
+                .unwrap()
+                .external_key,
+            "chirp-junco-wild"
+        );
+        assert!(select_live_model(models(), Some(ModelVersion::V55)).is_err());
+        assert!(select_live_model(vec![], None).is_err());
     }
 }
 
@@ -468,7 +523,7 @@ async fn run(cli: Cli, fmt: OutputFormat) -> Result<(), CliError> {
 
         Commands::Generate(args) => {
             let cfg = config::AppConfig::load()?;
-            let model = resolve_model(args.model, &cfg)?;
+            let requested_model = resolve_model(args.model, &cfg)?;
             let lyrics = match (&args.lyrics, &args.lyrics_file) {
                 (Some(l), _) => Some(l.clone()),
                 (_, Some(path)) => Some(read_input_file(path)?),
@@ -484,11 +539,12 @@ async fn run(cli: Cli, fmt: OutputFormat) -> Result<(), CliError> {
             guard.acquire(args.force)?;
 
             let c = client().await?;
+            let model = live_model(&c, requested_model).await?;
 
             // Build the new v2-web request shape. Persona generation routes
             // through the same endpoint with persona_id set; the legacy
             // task="vox" field no longer exists in the v2-web schema.
-            let mut req = GenerateRequest::new(model.to_api_key(), "custom");
+            let mut req = GenerateRequest::new(&model.external_key, "custom");
             req.prompt = lyrics.unwrap_or_default();
             req.title = args.title;
             req.tags = tags;
@@ -505,10 +561,7 @@ async fn run(cli: Cli, fmt: OutputFormat) -> Result<(), CliError> {
                 } else {
                     ""
                 };
-                eprintln!(
-                    "Submitting generation ({}{persona_note})...",
-                    model.display_name()
-                );
+                eprintln!("Submitting generation ({}{persona_note})...", model.name);
             }
             let clips = c.generate(&req).await?;
             handle_generation(
@@ -525,7 +578,7 @@ async fn run(cli: Cli, fmt: OutputFormat) -> Result<(), CliError> {
 
         Commands::Describe(args) => {
             let cfg = config::AppConfig::load()?;
-            let model = resolve_model(args.model, &cfg)?;
+            let requested_model = resolve_model(args.model, &cfg)?;
             let tags = build_tags(args.tags.as_deref(), args.vocal.as_ref());
             let control_sliders = build_control_sliders(args.weirdness, args.style_influence, None);
 
@@ -535,18 +588,19 @@ async fn run(cli: Cli, fmt: OutputFormat) -> Result<(), CliError> {
             // The v2-web schema dropped `gpt_description_prompt` — inspiration
             // mode is now signalled by `create_mode: "inspiration"` and the
             // text is sent in the same `prompt` field as custom mode.
-            let mut req = GenerateRequest::new(model.to_api_key(), "inspiration");
+            let c = client().await?;
+            let model = live_model(&c, requested_model).await?;
+            let mut req = GenerateRequest::new(&model.external_key, "inspiration");
             req.prompt = args.prompt;
             req.tags = tags;
             req.make_instrumental = args.instrumental;
             req.persona_id = args.persona.clone();
             req.metadata.control_sliders = control_sliders;
 
-            let c = client().await?;
             req.token = resolve_captcha(&c, args.token, args.no_captcha, cli.quiet).await?;
 
             if !cli.quiet {
-                eprintln!("Submitting description ({})...", model.display_name());
+                eprintln!("Submitting description ({})...", model.name);
             }
             let clips = c.generate(&req).await?;
             handle_generation(
@@ -563,7 +617,7 @@ async fn run(cli: Cli, fmt: OutputFormat) -> Result<(), CliError> {
 
         Commands::Extend(args) => {
             let cfg = config::AppConfig::load()?;
-            let model = resolve_model(args.model, &cfg)?;
+            let requested_model = resolve_model(args.model, &cfg)?;
 
             // extend spends credits through the same v2-web create as generate,
             // so it gets the same scaffold preflight and duplicate guard
@@ -572,13 +626,14 @@ async fn run(cli: Cli, fmt: OutputFormat) -> Result<(), CliError> {
             let mut guard = guard::DuplicateGuard::new(&config::data_dir(), "extend");
             guard.acquire(args.force)?;
 
-            let mut req = GenerateRequest::new(model.to_api_key(), "custom");
+            let c = client().await?;
+            let model = live_model(&c, requested_model).await?;
+            let mut req = GenerateRequest::new(&model.external_key, "custom");
             req.prompt = args.lyrics.unwrap_or_default();
             req.tags = args.tags;
             req.continue_clip_id = Some(args.clip_id);
             req.continue_at = Some(args.at);
 
-            let c = client().await?;
             req.token = resolve_captcha(&c, args.token, args.no_captcha, cli.quiet).await?;
 
             let clips = c.generate(&req).await?;
@@ -595,7 +650,7 @@ async fn run(cli: Cli, fmt: OutputFormat) -> Result<(), CliError> {
 
         Commands::Cover(args) => {
             let cfg = config::AppConfig::load()?;
-            let model = resolve_model(args.model, &cfg)?;
+            let requested_model = resolve_model(args.model, &cfg)?;
             let lyrics = match (&args.lyrics, &args.lyrics_file) {
                 (Some(text), _) => Some(text.clone()),
                 (_, Some(path)) => Some(read_input_file(path)?),
@@ -609,9 +664,10 @@ async fn run(cli: Cli, fmt: OutputFormat) -> Result<(), CliError> {
             guard.acquire(args.force)?;
 
             let c = client().await?;
+            let model = live_model(&c, requested_model).await?;
             let token = resolve_captcha(&c, args.token, args.no_captcha, cli.quiet).await?;
             let prefix: String = args.clip_id.chars().take(8).collect();
-            let mut req = GenerateRequest::new(model.to_api_key(), "cover");
+            let mut req = GenerateRequest::new(&model.external_key, "cover");
             req.generation_type = "AUDIO".to_string();
             req.title = Some(args.title.unwrap_or_else(|| format!("cover_{prefix}")));
             req.tags = tags;
@@ -621,7 +677,7 @@ async fn run(cli: Cli, fmt: OutputFormat) -> Result<(), CliError> {
             req.metadata.control_sliders = control_sliders;
 
             if !cli.quiet {
-                eprintln!("Creating cover ({})...", model.display_name());
+                eprintln!("Creating cover ({})...", model.name);
             }
             let clips = c.generate(&req).await?;
             handle_generation(

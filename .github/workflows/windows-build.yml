@@ -1,0 +1,26 @@
+name: Windows build artifact
+on:
+  push:
+    branches: [suno-win-build]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --locked
+      - run: cargo build --locked --release --bin suno
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          & target/release/suno.exe --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-FileHash target/release/suno.exe -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: suno-windows-x64
+          path: target/release/suno.exe
+          retention-days: 7

@@ -48,7 +48,7 @@ fn command_map() -> serde_json::Map<String, Value> {
 
     let model_option = json!({
         "name": "--model", "type": "string", "required": false,
-        "default": "v5.5 (config `default_model`)", "values": models,
+        "default": "auto (live account default; config `default_model`)", "values": models,
         "description": "Model version"
     });
     let wait_option = json!({
@@ -561,7 +561,7 @@ pub fn run() {
             "path": crate::config::config_path().display().to_string(),
             "env_prefix": "SUNO_",
             "keys": {
-                "default_model": "Default --model for generate/describe/extend/cover (clap name, e.g. v5.5)",
+                "default_model": "Default --model for generate/describe/extend/cover (auto or clap name, e.g. v6.1)",
                 "poll_interval_secs": "Initial poll backoff for --wait (doubles up to 15s)",
                 "poll_timeout_secs": "Total --wait timeout before giving up",
                 "output_dir": "Default directory for `download`",
@@ -602,7 +602,7 @@ pub fn run() {
         },
         "provider": "direct_suno_unofficial",
         "auth_required": true,
-        "default_model": "chirp-fenix (v5.5)",
+        "default_model": "auto (live account default)",
     });
     println!(
         "{}",

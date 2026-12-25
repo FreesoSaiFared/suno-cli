@@ -334,7 +334,7 @@ pub struct GenerateArgs {
     #[arg(long)]
     pub lyrics_file: Option<String>,
 
-    /// Model version (default: config `default_model`, v5.5 out of the box)
+    /// Model version (default: config `default_model`, auto uses the live account default)
     #[arg(short, long)]
     pub model: Option<ModelVersion>,
 
@@ -395,7 +395,7 @@ pub struct DescribeArgs {
     #[arg(long)]
     pub tags: Option<String>,
 
-    /// Model version (default: config `default_model`, v5.5 out of the box)
+    /// Model version (default: config `default_model`, auto uses the live account default)
     #[arg(short, long)]
     pub model: Option<ModelVersion>,
 
@@ -464,7 +464,7 @@ pub struct ExtendArgs {
     #[arg(long)]
     pub tags: Option<String>,
 
-    /// Model version (default: config `default_model`, v5.5 out of the box)
+    /// Model version (default: config `default_model`, auto uses the live account default)
     #[arg(short, long)]
     pub model: Option<ModelVersion>,
 
@@ -777,8 +777,18 @@ pub enum ConfigAction {
 
 #[derive(ValueEnum, Clone, Debug, Default)]
 pub enum ModelVersion {
-    #[value(name = "v5.5")]
+    #[value(name = "v6.1", alias = "chirp-junco", alias = "6.1")]
     #[default]
+    V61,
+    #[value(name = "v6.1-wild", alias = "chirp-junco-wild")]
+    V61Wild,
+    #[value(name = "v6", alias = "chirp-hawk")]
+    V6,
+    #[value(name = "v6-wild", alias = "chirp-hawk-wild")]
+    V6Wild,
+    #[value(name = "v6-mini", alias = "chirp-goose")]
+    V6Mini,
+    #[value(name = "v5.5")]
     V55,
     #[value(name = "v5")]
     V5,
@@ -801,6 +811,11 @@ pub enum ModelVersion {
 impl ModelVersion {
     pub fn to_api_key(&self) -> &'static str {
         match self {
+            Self::V61 => "chirp-junco",
+            Self::V61Wild => "chirp-junco-wild",
+            Self::V6 => "chirp-hawk",
+            Self::V6Wild => "chirp-hawk-wild",
+            Self::V6Mini => "chirp-goose",
             Self::V55 => "chirp-fenix",
             Self::V5 => "chirp-crow",
             Self::V45Plus => "chirp-bluejay",
@@ -815,6 +830,11 @@ impl ModelVersion {
 
     pub fn display_name(&self) -> &'static str {
         match self {
+            Self::V61 => "v6.1",
+            Self::V61Wild => "v6.1-wild",
+            Self::V6 => "v6",
+            Self::V6Wild => "v6-wild",
+            Self::V6Mini => "v6-mini",
             Self::V55 => "v5.5",
             Self::V5 => "v5",
             Self::V45Plus => "v4.5+",
@@ -865,6 +885,7 @@ mod tests {
         // v4.5-all is the free-tier model missing from the enum until 0.6.0.
         assert_eq!(ModelVersion::V45All.to_api_key(), "chirp-auk-turbo");
         assert_eq!(ModelVersion::V55.to_api_key(), "chirp-fenix");
+        assert_eq!(ModelVersion::V61Wild.to_api_key(), "chirp-junco-wild");
 
         // Every selectable --model value must have an API key and a display
         // name matching its clap value name (agent-info relies on this).
