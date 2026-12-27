@@ -8,6 +8,7 @@ mod download;
 mod errors;
 mod guard;
 mod output;
+mod recording;
 
 use clap::Parser;
 
@@ -1107,6 +1108,29 @@ async fn run(cli: Cli, fmt: OutputFormat) -> Result<(), CliError> {
                 }
             }
         },
+
+        Commands::PlayRecord(args) => {
+            recording::play_record(
+                &args.file,
+                args.seconds,
+                args.output.as_deref(),
+                args.import,
+                fmt,
+            )
+            .await?;
+        }
+        Commands::RecordStart(args) => {
+            recording::record_start(args.playback_pid, args.seconds, fmt).await?;
+        }
+        Commands::RecordStatus(args) => {
+            recording::record_status(&args.job_id, fmt).await?;
+        }
+        Commands::RecordList => {
+            recording::record_list(fmt).await?;
+        }
+        Commands::RecordExport(args) => {
+            recording::record_export(&args.job_id, &args.output, args.import, fmt).await?;
+        }
 
         Commands::Doctor => commands::doctor::run(fmt, cli.quiet).await?,
 

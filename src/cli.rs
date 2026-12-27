@@ -11,7 +11,7 @@ Which creation command:
 Tips:
   • First run: `suno auth --login`, then `suno doctor` to verify the setup
   • Output is a JSON envelope automatically when piped; force with --json
-  • `suno write` and `suno lyrics` are free; generation costs ~70 credits per call on v5.5
+  • `suno write` and `suno lyrics` are free; generation costs vary by model and account; inspect suno models and suno credits
   • Exit codes: 0 ok, 1 transient (retry), 2 config/auth, 3 bad input, 4 rate limited
   • Config: `suno config path` shows the file; SUNO_* env vars override it
   • Full machine-readable manifest: `suno agent-info | jq`
@@ -32,13 +32,19 @@ Examples:
     Word-level synced lyrics in LRC format (raw even when piped)
 
   suno cover <clip_id> --tags \"jazz, smooth piano\" --wait
-    Re-imagine an existing clip in a new style";
+    Re-imagine an existing clip in a new style
+
+Windows playback recording (requires SUNO_WINDOWS_BRIDGE_TOKEN):
+  suno play-record <windows-file-path> --seconds 240 --output ./take.mp3 --import
+  suno record-status <job_id>
+  suno record-export <job_id> --output ./recordings/take.mp3 --import
+  suno record-list";
 
 #[derive(Parser)]
 #[command(
     name = "suno",
     version,
-    about = "Write, generate, and manage Suno music — v5.5 support",
+    about = "Write, generate, and manage Suno music — live account model catalogue",
     after_long_help = HELP_FOOTER
 )]
 pub struct Cli {
@@ -135,6 +141,21 @@ pub enum Commands {
 
     /// Manage configuration
     Config(ConfigArgs),
+
+    /// Play a Windows audio file and record its playback through the isolated audio bridge
+    PlayRecord(PlayRecordArgs),
+
+    /// Start recording an already-running Windows playback process
+    RecordStart(RecordStartArgs),
+
+    /// Inspect a Windows recording job
+    RecordStatus(RecordStatusArgs),
+
+    /// List Windows recording jobs
+    RecordList,
+
+    /// Export a Windows recording as MP3; optionally import it into Windows exports
+    RecordExport(RecordExportArgs),
 
     /// Check external dependencies and configuration health
     Doctor,
@@ -602,6 +623,48 @@ pub struct StemsArgs {
 }
 
 #[derive(clap::Args)]
+pub struct PlayRecordArgs {
+    /// Audio file on the Windows machine, under its user profile
+    pub file: String,
+    /// Playback/recording duration in seconds (1-3600)
+    #[arg(long, default_value_t = 600)]
+    pub seconds: u32,
+    /// Wait for the recording and automatically export an MP3 to this path
+    #[arg(long)]
+    pub output: Option<String>,
+    /// Import the finished MP3 into the Windows SunoTools exports folder (requires --output)
+    #[arg(long, requires = "output")]
+    pub import: bool,
+}
+
+#[derive(clap::Args)]
+pub struct RecordStartArgs {
+    /// Windows playback process ID to capture
+    pub playback_pid: u32,
+    /// Recording duration in seconds
+    #[arg(long, default_value_t = 240)]
+    pub seconds: u32,
+}
+
+#[derive(clap::Args)]
+pub struct RecordStatusArgs {
+    /// Recording job ID
+    pub job_id: String,
+}
+
+#[derive(clap::Args)]
+pub struct RecordExportArgs {
+    /// Recording job ID
+    pub job_id: String,
+    /// Destination MP3 file on this machine
+    #[arg(short, long)]
+    pub output: String,
+    /// Copy the resulting MP3 into the Windows SunoTools exports folder
+    #[arg(long)]
+    pub import: bool,
+}
+
+#[derive(clap::Args)]
 pub struct UploadArgs {
     /// Local audio file (mp3, wav, flac, ogg, m4a, aac, or wma)
     pub file: String,
@@ -894,6 +957,33 @@ mod tests {
             let clap_name = m.to_possible_value().unwrap().get_name().to_string();
             assert_eq!(m.display_name(), clap_name);
         }
+    }
+
+    #[test]
+    fn windows_recording_commands_parse() {
+        let cli = Cli::try_parse_from([
+            "suno",
+            "play-record",
+            "C:\\Users\\Admin\\Music\\source.mp3",
+            "--seconds",
+            "12",
+        ])
+        .unwrap();
+        assert!(matches!(cli.command, Commands::PlayRecord(_)));
+
+        let cli = Cli::try_parse_from([
+            "suno",
+            "record-export",
+            "job123",
+            "--output",
+            "take.mp3",
+            "--import",
+        ])
+        .unwrap();
+        assert!(matches!(cli.command, Commands::RecordExport(_)));
+
+        let cli = Cli::try_parse_from(["suno", "record-list"]).unwrap();
+        assert!(matches!(cli.command, Commands::RecordList));
     }
 
     #[test]

@@ -184,7 +184,7 @@ fn command_map() -> serde_json::Map<String, Value> {
                 "workflow": [
                     "suno write --genre <g> --theme <t> --out song.txt --json",
                     "edit song.txt: replace every <...> span; keep [Section] tags; repeat the chorus verbatim",
-                    "run data.next_action.argv — renders on the configured default model (v5.5, Suno's latest; ~70 credits)",
+                    "run data.next_action.argv — renders on the configured default model (live account default; credits vary by model and account)",
                     "`generate` and `extend` exit 3 if any <...> placeholder survives (unless --force, which disarms that preflight), so no credits are burned on a scaffold"
                 ],
                 "raw_output": "human mode without --out: the lyric skeleton ONLY on stdout (safe to redirect or paste as a lyrics input); title, style prompt, suno tags and handoff on stderr. With --out: nothing on stdout, the file holds lyrics only. JSON envelope when piped or --json"
@@ -443,6 +443,59 @@ fn command_map() -> serde_json::Map<String, Value> {
             }),
         ),
         (
+            "play-record",
+            json!({
+                "description": "Play a Windows audio file and record its playback through the isolated audio bridge",
+                "args": [{"name":"file","kind":"positional","type":"string","required":true,"description":"Windows audio path under the Windows user profile"}],
+                "options": [
+                    {"name":"--seconds","type":"integer","required":false,"default":600,"description":"Playback and recording duration, 1-3600 seconds"},
+                    {"name":"--output","type":"string","required":false,"description":"Wait for completion and automatically encode MP3 to this path"},
+                    {"name":"--import","type":"bool","required":false,"default":false,"description":"Import MP3 into Windows exports; requires --output"}
+                ],
+                "requires_env": ["SUNO_WINDOWS_BRIDGE_TOKEN"],
+                "bridge_env": "SUNO_WINDOWS_BRIDGE_URL"
+            }),
+        ),
+        (
+            "record-start",
+            json!({
+                "description": "Start recording an existing Windows playback process",
+                "args": [{"name":"playback_pid","kind":"positional","type":"integer","required":true}],
+                "options": [{"name":"--seconds","type":"integer","required":false,"default":240}],
+                "requires_env": ["SUNO_WINDOWS_BRIDGE_TOKEN"]
+            }),
+        ),
+        (
+            "record-status",
+            json!({
+                "description": "Inspect a Windows recording job",
+                "args": [{"name":"job_id","kind":"positional","type":"string","required":true}],
+                "options": [],
+                "requires_env": ["SUNO_WINDOWS_BRIDGE_TOKEN"]
+            }),
+        ),
+        (
+            "record-list",
+            json!({
+                "description": "List Windows recording jobs",
+                "args": [], "options": [],
+                "requires_env": ["SUNO_WINDOWS_BRIDGE_TOKEN"]
+            }),
+        ),
+        (
+            "record-export",
+            json!({
+                "description": "Download WAV, encode MP3 with FFmpeg, and optionally import it into Windows exports",
+                "args": [{"name":"job_id","kind":"positional","type":"string","required":true}],
+                "options": [
+                    {"name":"--output","short":"-o","type":"string","required":true},
+                    {"name":"--import","type":"bool","required":false,"default":false,"description":"Copy MP3 to Windows SunoTools exports"}
+                ],
+                "requires_env": ["SUNO_WINDOWS_BRIDGE_TOKEN"],
+                "requires_binary": ["ffmpeg"]
+            }),
+        ),
+        (
             "doctor",
             json!({
                 "description": "Check auth, Chrome, network, credits, captcha state, and config health",
@@ -521,7 +574,7 @@ pub fn run() {
     let info = json!({
         "name": "suno",
         "version": env!("CARGO_PKG_VERSION"),
-        "description": "Write, generate, upload, and manage Suno music — a native song composer (`write`), v5.5 generation with voice personas, covers, remasters, audio upload, and built-in songwriting guides",
+        "description": "Write, generate, upload, and manage Suno music — a native song composer (`write`), live account model catalogue, Windows playback recording, voice personas, covers, remasters, audio upload, and built-in songwriting guides",
         "commands": command_map(),
         // Built-in songwriting knowledge, discoverable via `suno guide <name>`.
         "guides": guide_map(),
@@ -622,5 +675,15 @@ mod tests {
         let r = remaster_model_map();
         assert_eq!(r.len(), RemasterModel::value_variants().len());
         assert_eq!(r["v5.5"], "chirp-flounder");
+        let commands = command_map();
+        for name in [
+            "play-record",
+            "record-start",
+            "record-status",
+            "record-list",
+            "record-export",
+        ] {
+            assert!(commands.contains_key(name), "agent-info missing {name}");
+        }
     }
 }
