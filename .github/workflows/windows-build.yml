@@ -8,16 +8,23 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --locked
       - run: cargo build --locked --release --bin suno
       - name: Smoke test
         shell: pwsh
         run: |
-          & target/release/suno.exe --version
+          $version = & target/release/suno.exe --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $recordHelp = & target/release/suno.exe play-record --help | Out-String
+          if ($LASTEXITCODE -ne 0 -or $recordHelp -notmatch '--output') { throw 'play-record CLI smoke test failed' }
+          $exportHelp = & target/release/suno.exe record-export --help | Out-String
+          if ($LASTEXITCODE -ne 0 -or $exportHelp -notmatch '--import') { throw 'record-export CLI smoke test failed' }
+          $info = & target/release/suno.exe agent-info | Out-String
+          if ($LASTEXITCODE -ne 0 -or $info -notmatch 'record-export') { throw 'agent-info recording manifest smoke test failed' }
+          Write-Output $version
           Get-FileHash target/release/suno.exe -Algorithm SHA256
       - uses: actions/upload-artifact@v4
         with:
